@@ -11,7 +11,6 @@
   currentSchool.hidden=true; card.append(currentSchool);
   const cohort = card.querySelector('[data-faculty-cohort]');
   const journals = card.querySelector('[data-faculty-journals]');
-  const cutoff = card.querySelector('[data-faculty-cutoff]');
   const search = card.querySelector('[data-faculty-search]');
   const year = card.querySelector('[data-faculty-year]');
   const coverage = card.querySelector('[data-demo-coverage]');
@@ -20,7 +19,6 @@
   const prev = card.querySelector('[data-faculty-prev]');
   const next = card.querySelector('[data-faculty-next]');
   let page = 0;
-  let evidencePromise;
   const number = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
   const credits = new Intl.NumberFormat('en-US',{minimumFractionDigits:1,maximumFractionDigits:2});
   const columns = {
@@ -63,6 +61,7 @@
 
   function mount(faculty,journalsData) {
     header.replaceChildren();
+    const getYears = window.PublicationYears.bind(card, reset);
     const journalGroups=new Map(journalsData);
     const selectedJournals=new Set([...journalGroups].filter(([,group])=>group===0).map(([name])=>name));
     const editor=element('div',null,'tenure-peer-editor journal-custom-editor'); editor.hidden=true;
@@ -82,10 +81,12 @@
     input.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault();});
     journals.addEventListener('change',()=>{editor.hidden=journals.value!=='custom';if(!editor.hidden){renderJournals();input.focus();}});
     function included(group,name){return journals.value==='custom'?selectedJournals.has(name):group<=Number(journals.value);}
-    function scoreWorks(works){
-      let papers=0,matched=0,publications=0,citations=0;
-      for(const [year,group,name,cites] of works || []){if(year<=Number(cutoff.value)||!included(group,name))continue;const credit=journals.value==='custom'?1:group===2?.5:1;papers++;publications+=credit;if(cites!=null){matched++;citations+=credit*cites;}}
-      return {papers,matched,publications:papers?publications:null,citations:matched?citations:null};
+    function scoreWorks(row,from,to){
+      const papers = row.works.filter(([year,group,name])=>year>=from && year<=to && included(group,name));
+      const publications = papers.reduce((sum,[,group])=>sum+(journals.value!=='custom' && group===2 ? .5 : 1),0);
+      const citedYears = row.citationsByYear.filter(([year])=>year>=from && year<=to);
+      const citations = citedYears.reduce((sum,[,count])=>sum+count,0);
+      return {papers,publications:papers.length ? publications : null,citations:citedYears.length ? citations : null};
     }
     const programFields = row => row.programLocations || [];
     window.SchoolFilter.suggest(program,faculty.flatMap(programFields));
@@ -124,6 +125,7 @@
 
     function renderRow(row,rank) {
       const tr = element('tr',null,'program-row');
+      tr.dataset.facultyId = row.facultyId;
       const rankCell = element('td',null,'rank-col frozen-rank');
       const rankNumber = element('span',rank == null ? '—' : String(rank),'rank-number');
       if (rank != null) rankNumber.prepend(element('sup','#','rank-prefix'));
@@ -135,10 +137,10 @@
         if (key==='name') {
           cell.className = 'school-cell frozen-school';
           const button=element('button','+','group-caret faculty-expand');
-          button.type='button'; button.setAttribute('aria-expanded','false'); button.setAttribute('aria-label',`Show details for ${value}`);
+          button.type='button'; button.setAttribute('aria-expanded','false'); button.setAttribute('aria-label',`Show details for ${value} at ${row.school}`);
           cell.append(button,' ',element('span',value,'faculty-name'));
           let detail;
-          button.addEventListener('click',async()=>{
+          button.addEventListener('click',()=>{
             if (detail) { detail.remove(); detail=null; button.setAttribute('aria-expanded','false'); button.textContent='+'; return; }
             detail=element('tr',null,'detail-row'); const container=detail.insertCell(); container.colSpan=Object.keys(columns).length+1;
             const panel=element('section',null,'detail-panel faculty-detail'); panel.setAttribute('aria-label',`Details for ${value}`);
@@ -151,23 +153,19 @@
             }
             if(row.inTenure) { const link=element('a','Tenure record'); link.href='/rankings/tenure_norms/finance/?faculty='+encodeURIComponent(value); links.append(link); }
             if(links.childNodes.length) panel.append(links);
-            const publications=element('div'); publications.append(element('p','Loading recorded publications…')); panel.append(publications);
-            container.append(panel); tr.after(detail); button.setAttribute('aria-expanded','true'); button.textContent='−';
-            try {
-              evidencePromise ??= fetch('/rankings/publication-evidence.json').then(response=>{if(!response.ok) throw new Error('Unavailable'); return response.json();}).catch(error=>{evidencePromise=null;throw error;});
-              const evidence=await evidencePromise;
-              const works=(evidence[row.facultyId] || []).filter(([year,group,,name])=>year>Number(cutoff.value) && year<=2025 && included(group,name));
-              publications.replaceChildren(element('h4',`Recorded publications in the selected journals (${works.length})`));
-              if(!works.length) { publications.append(element('p','No matching publications recorded for the selected filters.')); return; }
+            const works=[...row.papers].sort((a,b)=>b[0]-a[0] || a[4].localeCompare(b[4]));
+            panel.append(element('h4',`Recorded publications in the selected journals (${works.length})`));
+            if(works.length) {
               const list=element('ul',null,'faculty-publications');
-              for(const [year,,title,journal,source,doi] of works) {
-                const item=element('li'), url=doi ? `https://doi.org/${encodeURIComponent(doi).replace(/%2F/gi,'/')}` : source;
-                if(/^https?:\/\//i.test(url || '')) {const link=element('a',title);link.href=url;link.target='_blank';link.rel='noopener noreferrer';item.append(link);}
+              for(const [year,,journal,,title,doi] of works) {
+                const item=element('li');
+                if(doi) {const link=element('a',title);link.href=`https://doi.org/${encodeURIComponent(doi).replace(/%2F/gi,'/')}`;link.target='_blank';link.rel='noopener noreferrer';item.append(link);}
                 else item.append(document.createTextNode(title));
                 item.append(` · ${journal} · ${year}`); list.append(item);
               }
-              publications.append(list);
-            } catch { publications.replaceChildren(element('p','Publication details could not be loaded.')); }
+              panel.append(list);
+            } else panel.append(element('p','No matching publications recorded for the selected filters.'));
+            container.append(panel); tr.after(detail); button.setAttribute('aria-expanded','true'); button.textContent='−';
           });
         } else if (numericColumns.has(key)) {
           cell.className = 'score-cell';
@@ -192,7 +190,8 @@
     function draw() {
       const terms = normalized(search.value).trim().split(/\s+/);
       const yearTerm = year.value.trim();
-      const rows = faculty.map(row=>({...row,...scoreWorks(row.works)}));
+      const {from,to} = getYears();
+      const rows = faculty.map(row=>({...row,...scoreWorks(row,from,to)}));
       const rankedBy = sort;
       const ranked = rows.filter(row=>row[rankedBy]!=null)
         .sort((a,b)=>b[rankedBy]-a[rankedBy]||byName(a,b));
@@ -228,7 +227,7 @@
       coverage.textContent = `Showing ${shown} of ${number.format(matching.length)} matching faculty${term?` for “${term}”`:''}.`;
       prev.disabled = page === 0;
       next.disabled = start + limit >= matching.length;
-      settings.textContent = `Publication years ${Number(cutoff.value)+1}–2025 · ${journals.selectedOptions[0].textContent} · Ranked by ${columns[rankedBy].toLowerCase()}.`;
+      settings.textContent = `Publication years ${from}–${to} · ${journals.selectedOptions[0].textContent} · Ranked by ${columns[rankedBy].toLowerCase()}.`;
       const selected=[...journalGroups].filter(([name,group])=>included(group,name));
       const short=entries=>entries.map(([name])=>window.JournalLabels.short(name)).join(', ');
       const core=selected.filter(([,group])=>journals.value==='custom' || group!==2), other=selected.filter(([,group])=>journals.value!=='custom' && group===2);
@@ -237,8 +236,8 @@
       else message('No matching faculty','Try changing the search or PhD filters.');
     }
 
-    const reset = () => { page = 0; draw(); };
-    for (const select of [cohort,journals,cutoff]) select.addEventListener('change',reset);
+    function reset() { page = 0; draw(); }
+    for (const select of [cohort,journals]) select.addEventListener('change',reset);
     pageSize.addEventListener('change',reset);
     for (const input of [program,currentSchool,search,year]) input.addEventListener('input',reset);
     prev.addEventListener('click',()=>{ page--; draw(); });
@@ -250,7 +249,7 @@
   function activate(event) {
     if (loading) return loading;
     const initialSort = event?.target.closest('[data-initial-sort]')?.dataset.initialSort;
-    const initialName = event?.target.closest('.faculty-expand')?.getAttribute('aria-label');
+    const initialFaculty = event?.target.closest('.faculty-expand')?.closest('[data-faculty-id]')?.dataset.facultyId;
     const initialFilter = event?.target.closest('[data-initial-filter]')?.dataset.initialFilter;
     const initialNext = event?.target.closest('[data-faculty-next]');
     card.setAttribute('aria-busy','true');
@@ -264,7 +263,7 @@
     })),journals);
       if (journals.value === 'custom') journals.dispatchEvent(new Event('change', {bubbles:true}));
       if (initialSort && initialSort !== 'publications') sortControls.get(initialSort)?.querySelector('button')?.click();
-      if (initialName) [...card.querySelectorAll('.faculty-expand')].find(button=>button.getAttribute('aria-label')===initialName)?.click();
+      if (initialFaculty) card.querySelector(`[data-faculty-id="${CSS.escape(initialFaculty)}"] .faculty-expand`)?.click();
       if (initialFilter) header.cells[Number(initialFilter)]?.querySelector('.demo-school-filter-button')?.click();
       if (initialNext) next.click();
     })

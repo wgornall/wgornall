@@ -125,15 +125,15 @@
     options.classList.remove('demo-placement-cohort','demo-phd-sentence');
     options.classList.add('demo-research-filters','demo-phd-filters');
     options.replaceChildren(labeledControl('PhD year from',first),labeledControl('To',last),
-      labeledControl('Journals',journals),labeledControl('Publication window',cutoff));
-    cutoff.setAttribute('aria-label','Publication window');
+      labeledControl('Journals',journals));
     coverage.parentElement.classList.add('sr-only');
     root.classList.add('demo-atlas-phd-card');
     control('table-scroll').setAttribute('aria-label','Scrollable PhD rankings. Rank and school stay frozen.');
   } else if (isFaculty) {
     options.classList.remove('demo-placement-cohort','demo-phd-sentence');
     options.classList.add('demo-research-filters','demo-faculty-sentence');
-    options.replaceChildren(labeledControl('Journals',journals),labeledControl('Published after',cutoff));
+    const yearControls = document.querySelector('#atlas-publication-years').content.cloneNode(true);
+    options.replaceChildren(labeledControl('Journals',journals),yearControls);
     options.setAttribute('aria-label','Faculty ranking options');
     root.parentElement.className = 'page-shell demo-faculty-shell';
     document.querySelector('.demo-nav').classList.replace('demo-nav-card','demo-nav-phd');
@@ -294,13 +294,9 @@
     if(isTenure) {
       for(const since of [2020,2015,2010]) option(cutoff,since-1,since);
       cutoff.value='2014';
-    } else {
-      for (const year of data.cutoffs) {
-        if (view==='phd' && end-year>20) continue;
-        option(cutoff,year,view==='phd' ? `${end-year} years` : year);
-      }
-      cutoff.value = '2015';
     }
+    const phdPublicationStart = end-9;
+    const getPublicationYears = isFaculty ? window.PublicationYears.bind(options,update) : null;
     first.max = last.max = last.value = end+1;
     options.hidden = false;
 
@@ -391,21 +387,21 @@
     const journalCredit = (journal, selection) =>
       selection==='expanded' && !journalSets.core.has(journal) ? 0.5 : 1;
 
-    function measure(after, weighting = 'sqrt', journalSet = journals.value) {
-      const signature = [after,journalSet,weighting].join('/');
+    function measure(after, weighting = 'sqrt', journalSet = journals.value, through = end) {
+      const signature = [after,through,journalSet,weighting].join('/');
       if (cache?.signature===signature) return cache;
       const author = Array(people.length), employer = new Map();
       let paperCount = 0;
       const includedJournals = journalSets[journalSet];
       for (const [year,journal,authors,links] of papers) {
-        if (year<=after || (includedJournals && !includedJournals.has(journal))) continue;
+        if (year<=after || year>through || (includedJournals && !includedJournals.has(journal))) continue;
         const credit = journalCredit(journal,journalSet);
         const employers = view==='phd' ? new Set() : null;
         let linked = false;
         for (const id of links) {
           if (!selected.has(id)) continue;
           linked = true;
-          author[id] ??= new Float64Array(end-after);
+          author[id] ??= new Float64Array(through-after);
           author[id][year-after-1] += credit;
           employers?.add(groupUnit(people[id].unit));
         }
@@ -462,8 +458,8 @@
         eligibleUnits.push(roster);
         schools.push([school,roster.length,null,unit,countryCodes.get(country),country,alias,region]);
       }
-      function getWindow(filter,after) {
-        const {author,paperCount} = measure(after,'sqrt',filter);
+      function getWindow(filter,from,to) {
+        const {author,paperCount} = measure(from-1,'sqrt',filter,to);
         const coverage = [], scores = [];
         for (const [unitIndex,roster] of eligibleUnits.entries()) {
           const credited = roster.filter(person=>author[person.id]).map(person=>
@@ -915,18 +911,19 @@
     };
 
     function update() {
-      const after = Number(cutoff.value);
       if (isTenure) {
+        const after = Number(cutoff.value);
         scores = measure(2015,'sqrt','all').author;
         research = researchRows();
         updateFocalSuggestions();
         drawTenureChart(tenureRows(after),after);
         return;
       }
-      const measured = measure(after);
+      const {from,to} = getPublicationYears?.() || {from:phdPublicationStart, to:end};
+      const measured = measure(from-1,'sqrt',journals.value,to);
       scores = measured.author;
       if (isPhd) {
-        rows = graduateRows(after,measured.employer);
+        rows = graduateRows(from-1,measured.employer);
         window.SchoolFilter.suggest(search,rows.map(programFields));
         drawPhdHistory();
       } else rows = members.map(person=>({...person,label:person.name,unitId:person.unit,unit:units[person.unit][1],credits:credits(person.id)}));
@@ -1092,7 +1089,8 @@
         }
         if (sources.childNodes.length) panel.append(sources);
         const selectedJournals=journalSets[journals.value];
-        const works=papers.filter(([year,journal,,ids])=>year>Number(cutoff.value) && (!selectedJournals || selectedJournals.has(journal)) && ids.includes(row.id))
+        const {from,to} = getPublicationYears();
+        const works=papers.filter(([year,journal,,ids])=>year>=from && year<=to && (!selectedJournals || selectedJournals.has(journal)) && ids.includes(row.id))
           .sort((a,b)=>b[0]-a[0] || String(a[4] || '').localeCompare(String(b[4] || '')));
         panel.append(element('h4',`Recorded publications in the selected journals (${works.length})`));
         if (works.length) {
@@ -1212,7 +1210,8 @@
       control('prev').disabled = start===0;
       control('next').disabled = start+limit>=matches.length;
       control('page-status').textContent = matches.length ? `${start+1}–${start+visible.length} of ${matches.length}` : '0 results';
-      const years = `Publication years ${Number(cutoff.value)+1}–${end}`;
+      const {from,to} = getPublicationYears?.() || {from:phdPublicationStart, to:end};
+      const years = `Publication years ${from}–${to}`;
       const cohort = isPhd ? `PhD graduation years ${first.value}–${last.value} · ` : '';
       const subfield = isEconomics && kind==='primary' ? `${label} · ` : '';
       control('settings').textContent = `${subfield}${cohort}${years} · ${journals.selectedOptions[0].textContent}.`;
@@ -1233,7 +1232,7 @@
     }
     const squareRootNote = 'Each faculty author receives full journal credit.';
     control('method').textContent = {
-      phd:`Programs sum annual publication rates for tracked graduates in this field. Each graduate’s rate starts in their PhD year or at the start of the selected publication window, whichever is later. Current-employer rates use distinct papers by field faculty at each graduate’s current unit over the full window. ${squareRootNote}`,
+      phd:`Programs sum annual publication rates for tracked graduates in this field. Each graduate’s rate starts in their PhD year or the first of the ten publication years, whichever is later. Current-employer rates use distinct papers by field faculty at each graduate’s current unit over those ten years. ${squareRootNote}`,
       faculty:`${squareRootNote} Coverage reflects the journals and faculty linked in Econ Atlas.`
     }[view];
     if (hasRankColumn) {
@@ -1279,7 +1278,7 @@
       });
       table.tHead.rows[0].append(th);
     }
-    for (const input of [cutoff,journals]) input.addEventListener('change',update);
+    journals.addEventListener('change',update);
     program.addEventListener('input',update);
     for (const input of [first,last]) input.addEventListener('change',()=>{
       last.setCustomValidity(first.valueAsNumber>last.valueAsNumber?'Enter a year at or after the start year.':'');

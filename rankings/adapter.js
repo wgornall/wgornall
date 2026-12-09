@@ -5,7 +5,7 @@ window.createAppMiddleware = async function () {
     return response.json();
   };
   const [{createMiddleware}, inputs] = await Promise.all([
-    import('./placement-middleware.mjs?v=00230a393db74d5c'), getJSON('./placement-ranking-inputs.json?v=b018627f23ffadd9')
+    import('./placement-middleware.mjs?v=00230a393db74d5c'), getJSON('./placement-ranking-inputs.json?v=39988d92bb1220af')
   ]);
   const ranking = createMiddleware(inputs);
   let details, publications;
@@ -13,7 +13,7 @@ window.createAppMiddleware = async function () {
     getOptions: ranking.getOptions,
     getRankings: ranking.getRankings,
     async getGraduateEvidence(config, destinationWeights, schoolId, facultyId) {
-      details ??= getJSON('./placement-data.json?v=9153ade79eb9a57a').then(createMiddleware).catch(error => {
+      details ??= getJSON('./placement-data.json?v=0ad6c53987acd31c').then(createMiddleware).catch(error => {
         details = null;
         throw error;
       });
@@ -24,7 +24,7 @@ window.createAppMiddleware = async function () {
       }
     },
     getPublicationEvidence() {
-      publications ??= getJSON('./publication-evidence.json?v=30b3c9832d1f8f10').catch(error => {
+      publications ??= getJSON('./publication-evidence.json?v=c56cdee6ecd8db71').catch(error => {
         publications = null;
         throw error;
       });

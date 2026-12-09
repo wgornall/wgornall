@@ -37,7 +37,10 @@
     };
     const pick = name => root.querySelector(`[data-research-${name}]`);
     const search = pick('search');
-    const markSchoolFilter=window.SchoolFilter.attach(search,root.querySelector('thead .school-col'));
+    const searchOptions = atlas ? undefined : {
+      label:'Filter by university, region, country, or faculty', placeholder:'University, region, country, or faculty name'
+    };
+    const markSchoolFilter=window.SchoolFilter.attach(search,root.querySelector('thead .school-col'),searchOptions);
     const citation = root.dataset.researchExplorer === 'citation';
     if (!showPerCapita) {
       for (const metric of ['bayes','raw']) root.querySelector(`[data-research-sort="${metric}"]`)?.closest('th')?.remove();
@@ -50,7 +53,7 @@
     }
     let [data,groups] = load();
     const cutoff = pick('cutoff'), filterChoice = pick('filter'), size = pick('page-size');
-    if (regional && !atlas && !citation) filterChoice.value = '2';
+    if (regional && region !== 'us' && !atlas && !citation) filterChoice.value = '2';
     if (regional) {
       size.prepend(new Option('10', '10'));
       size.value = '10';
@@ -76,7 +79,10 @@
     function updateShareLinks() {
       const url=new URL(location.href);
       url.hash=root.id;
-      for (const [key,value] of Object.entries({table:root.id,filter:filterChoice.value,after:cutoff.value,
+      const years = citation ? {after:cutoff.value} : getYears();
+      if (!citation) url.searchParams.delete('after');
+      else for (const key of ['from','to']) url.searchParams.delete(key);
+      for (const [key,value] of Object.entries({table:root.id,filter:filterChoice.value,...years,
         sort,rows:size.value,page:String(page+1)})) url.searchParams.set(key,value);
       if(search.value.trim()) url.searchParams.set('school',search.value.trim());
       else url.searchParams.delete('school');
@@ -134,7 +140,14 @@
     }
     if(shared){
       restoreOption(filterChoice,'filter');
-      restoreOption(cutoff,'after');
+      if (citation) restoreOption(cutoff,'after');
+      else {
+        const from = params.get('from'), to = params.get('to'), after = params.get('after');
+        if (from !== null) root.querySelector('[data-publication-from]').value = from;
+        else if (after !== null && /^\d+$/.test(after)) root.querySelector('[data-publication-from]').value = Number(after)+1;
+        if (to !== null) root.querySelector('[data-publication-to]').value = to;
+        else if (after !== null) root.querySelector('[data-publication-to]').value = root.dataset.publicationEnd;
+      }
       restoreOption(size,'rows');
       if(metrics.includes(params.get('sort'))) sort=params.get('sort');
       search.value=params.get('school') || '';
@@ -142,19 +155,23 @@
       const requestedPage=Number(params.get('page'));
       if(Number.isSafeInteger(requestedPage) && requestedPage>0) page=requestedPage-1;
     }
-    function customWindow(after) {
+    const getYears = citation ? null : window.PublicationYears.bind(root, reset);
+    function publicationWindow(from,to) {
+      const journalSet = filterChoice.value;
+      const custom = journalSet === 'custom';
       const allWorks=new Set(), unitCoverage=[], unitScores=[];
       for(const [unitIndex,entries] of data.customWorks.entries()) {
         const works=new Set(), scores=new Map();
-        for(const [year,journal,author,work] of entries) {
-          if(year<=after || !customSelection.has(journal))continue;
-          works.add(work);allWorks.add(work);scores.set(author,(scores.get(author)||0)+1);
+        for(const [year,journal,author,work,group] of entries) {
+          if(year<from || year>to || (custom ? !customSelection.has(journal) : group>Number(journalSet))) continue;
+          const credit = !custom && group===2 ? 0.5 : 1;
+          works.add(work);allWorks.add(work);scores.set(author,(scores.get(author)||0)+credit);
         }
         const top=[...scores].sort((a,b)=>b[1]-a[1]||data.authors[a[0]].localeCompare(data.authors[b[0]])).slice(0,4);
         unitCoverage.push([works.size,works.size,scores.size]);
-        const largestNames=new Set(data.largestUnitMembers?.[unitIndex] || []);
-        const largestTotal=[...scores].filter(([id])=>largestNames.has(data.authors[id])).reduce((sum,[,value])=>sum+value,0);
-        unitScores.push([scores.size?[...scores.values()].reduce((a,b)=>a+b,0):null,top.length?top.reduce((a,row)=>a+row[1],0):null,top,[scores.size?largestTotal:null,largestNames.size,'']]);
+        const [largestName, largestCount, largestIds] = data.largestUnits[unitIndex];
+        const largestTotal = largestIds.reduce((sum,id)=>sum+(scores.get(id) || 0),0);
+        unitScores.push([scores.size?[...scores.values()].reduce((a,b)=>a+b,0):null,top.length?top.reduce((a,row)=>a+row[1],0):null,top,[scores.size?largestTotal:null,largestCount,largestName]]);
       }
       return [allWorks.size,allWorks.size,unitCoverage,unitScores];
     }
@@ -231,9 +248,10 @@
     }
 
     function draw(restoreRow) {
-      const [papers,matched,schoolCoverage,unitScores]=data.getWindow
-        ? data.getWindow(filterChoice.value,Number(cutoff.value)) : filterChoice.value==='custom'
-          ? customWindow(Number(cutoff.value)) : data.filters[filterChoice.value][cutoff.value];
+      const {from,to} = getYears?.() || {};
+      const [papers,matched,schoolCoverage,unitScores]=citation
+        ? data.filters[filterChoice.value][cutoff.value] : data.getWindow
+          ? data.getWindow(filterChoice.value,from,to) : publicationWindow(from,to);
       const rows=data.schools.map(([school,headcount,,unit,countryCode,country,alias,region],id)=>{
         const [total,top,leaders,largest]=unitScores[id];
         const [largestTotal,largestCount,largestName] = largest || [null,0,''];
@@ -264,8 +282,10 @@
       }
       window.SchoolFilter.suggest(search,[...suggestions.values()],{ranked:true});
       const term=search.value.trim();
+      const facultyName=term.toLocaleLowerCase();
       const matching=regionalRows.filter(row=>window.SchoolFilter.matches(
-        schoolFields(row.school,row.countryCode,row.country,row.alias,row.region),term));
+        schoolFields(row.school,row.countryCode,row.country,row.alias,row.region),term) ||
+        (!atlas && groups[row.school]?.some(([, ,members])=>members.some(name=>name.toLocaleLowerCase()===facultyName))));
       matching.sort((a,b)=>{
         const left=rankings[sort].get(a.id),right=rankings[sort].get(b.id);
         if (left==null || right==null) return (left==null)-(right==null)||byName(a,b);
@@ -362,14 +382,15 @@
       const end=Number(root.dataset.publicationEnd);
       const citationYears=filterChoice.value==='all'?'all years':`${end-Number(filterChoice.value)+1}–${end}`;
       const selection=citation?`Citations over ${citationYears}`:filterChoice.selectedOptions[0].textContent;
-      const settings=`Publication years ${Number(cutoff.value)+1}–${end} · ${selection}${term?` · Filtered by ${term}`:''}.`;
+      const paperYears = !citation ? `Publication years ${from}–${to}`
+        : cutoff.value==='all' ? `All paper years through ${end}` : `Paper years ${Number(cutoff.value)+1}–${end}`;
+      const settings=`${paperYears} · ${selection}${term?` · Filtered by ${term}`:''}.`;
       if (note.textContent!==settings) note.textContent=settings;
       const journalsNote=pick('journals');
-      if (!atlas && journalsNote && data.journalNames) {
+      if (!atlas && !citation && journalsNote && data.journalNames) {
         const short=names=>names.map(window.JournalLabels.short).join(', ');
         const names=data.journalNames;
-        if (citation) journalsNote.textContent=`Journals: ${short(names.slice(0,data.topJournalCount))}.`;
-        else if (filterChoice.value==='custom') journalsNote.textContent=`Journals: ${short([...customSelection].map(id=>data.customJournals[id]))}.`;
+        if (filterChoice.value==='custom') journalsNote.textContent=`Journals: ${short([...customSelection].map(id=>data.customJournals[id]))}.`;
         else {
           const selected=Number(filterChoice.value), end=selected===0?3:data.topJournalCount;
           journalsNote.textContent=`Journals: ${short(names.slice(0,end))}${selected===2 ? `; half credit: ${short(names.slice(data.topJournalCount))}` : ''}.`;
@@ -381,12 +402,12 @@
         root.querySelector('.demo-table-notes p:last-of-type')?.append(' ',explanation);
       }
       coverage.textContent=citation
-        ? `Across all schools, ${number.format(matched)} of ${number.format(papers)} recorded articles have citation data for this window.`
+        ? `Across all schools, ${number.format(matched)} of ${number.format(papers)} recorded papers have citation data for this window.`
         : `${number.format(papers)} recorded articles ${atlas?'in the selected field':'across all schools'} match the publication settings.`;
     }
 
     function reset() { page=0; draw(); }
-    for (const control of [cutoff,filterChoice,size]) control.addEventListener('change',reset);
+    for (const control of [cutoff,filterChoice,size]) control?.addEventListener('change',reset);
     search.addEventListener('input',reset);
     for (const button of buttons) button.addEventListener('click',()=>{
       if (button.dataset.researchSort===sort) return;
@@ -397,7 +418,7 @@
     next.forEach(button=>button.addEventListener('click',()=>{page++;draw();}));
     root.querySelector('[data-research-download]')?.addEventListener('click',()=>{
       const metricNames={bayes:'Per capita (Bayes)',raw:'Per capita (Raw)',top:'Top four authors',total:'Total'};
-      const headings = [...(regional ? ['Regional rank','Global rank'] : ['Rank']),'University','Country',...metrics.map(metric=>metricNames[metric]),citation?'Articles scored':'Faculty'];
+      const headings = [...(regional ? ['Regional rank','Global rank'] : ['Rank']),'University','Country',...metrics.map(metric=>metricNames[metric]),citation?'Papers scored':'Faculty'];
       const csvCell = value => {
         let text = String(value);
         if (/^[\s]*[=+@\-]/.test(text) && typeof value === 'string') text = "'" + text;

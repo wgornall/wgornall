@@ -75,7 +75,7 @@ html{scrollbar-gutter:stable}
 .demo-tenure-card #finance-tenure-peers .grant-distributions{border-top:1px solid var(--demo-border)}
 .demo-research-filters label{gap:.2rem;color:var(--demo-muted);font-size:.72rem;line-height:1.2}
 .demo-research-filters select{width:auto;max-width:100%;min-height:2rem;padding:.3rem .5rem;font-size:.85rem}
-.demo-phd-filters input{width:5.15rem;min-height:2rem;padding:.3rem .5rem;font-size:.85rem}
+.demo-phd-filters input,.demo-research-filters :is([data-publication-from],[data-publication-to]){width:5.15rem;min-height:2rem;padding:.3rem .5rem;font-size:.85rem}
 .demo-filter-note{align-self:center;color:var(--demo-muted);font-size:.8rem}
 .demo-placement-table .scoring-prompt,.demo-placement-table .placement-period-prompt{display:none}
 .demo-placement-table>thead>.metric-group-row>.numeric-col{padding:8px 5px;text-align:right}

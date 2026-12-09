@@ -164,7 +164,8 @@
     const params = new URLSearchParams(location.search);
     // The finance PhD page puts its defaults in the URL after rendering.
     const defaults = {from:'2015', to:document.querySelector('[name="to"]')?.value,
-      journals:'1', window:'10', region:'all', sort:'graduate-publications', order:'desc'};
+      journals:document.querySelector('#demo-publication-journals option[selected]')?.value,
+      region:'all', sort:'graduate-publications', order:'desc'};
     if (!document.querySelector('#demo-placement-cohort') ||
         [...params].some(([key, value]) => defaults[key] !== value)) loading = activate();
   }

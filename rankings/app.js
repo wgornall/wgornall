@@ -78,8 +78,8 @@
       const from = integer('from'), to = integer('to');
       if (1900 <= from && from <= to && to <= options.meta.as_of_year) next.graduationRange = {from,to};
       if (options.universes.some(region => region.id === params.get('region'))) next.universe = params.get('region');
-      next.journals = params.get('journals')==='custom' ? 'custom' : [0,1,2].includes(integer('journals')) ? integer('journals') : 1;
-      next.window = [5,10,20].includes(integer('window')) ? integer('window') : 10;
+      if (params.get('journals') === 'custom') next.journals = 'custom';
+      else if ([0,1,2].includes(integer('journals'))) next.journals = String(integer('journals'));
       const key = params.get('sort');
       if (key === 'rank' || demoColumns.some(([column]) => column === key && column !== 'tracked')) {
         next.sort = {key, descending:key !== 'rank'};
@@ -151,7 +151,7 @@
       const short=list=>list.map(window.JournalLabels.short).join(', ');
       note.textContent=`Journals: ${short(base)}${half.length?`; half credit: ${short(half)}`:''}.`;
     }
-    const windowYears = Number($('#demo-publication-window').value);
+    const windowYears = 10;
     const endYear = publicationData.endYear;
     const startYear = endYear - windowYears + 1;
     function rate(works, from) {
@@ -370,7 +370,7 @@
       $('#status').textContent = `${number(rows.length)} ${programs} · ${cohortLabel(result.cohort)}.`;
       const beyondWindow = result.cohort.startYear > endYear;
       $('#demo-score-coverage').textContent = beyondWindow
-        ? `Graduate publication data end in ${endYear}. Current-employer scores use the selected publication window. ${coverage}`
+        ? `Graduate publication data end in ${endYear}. Current-employer scores use the ten-year publication range. ${coverage}`
         : coverage;
       return;
     }
@@ -492,11 +492,12 @@
   function rankingLink(base) {
     const url = new URL(base, location.href);
     const {from,to} = result.config.graduationRange;
-    const {journalSet,windowYears} = result.publications;
+    const {journalSet} = result.publications;
     for (const [key,value] of Object.entries({
-      from,to,journals:journalSet,window:windowYears,region:result.config.universe,
+      from,to,journals:journalSet,region:result.config.universe,
       sort:sort.key,order:sort.descending ? 'desc' : 'asc'
     })) url.searchParams.set(key,value);
+    url.searchParams.delete('window');
     url.searchParams.delete('customJournal');
     if (journalSet==='custom') for (const journal of customJournals) url.searchParams.append('customJournal',journal);
     if (query.trim()) url.searchParams.set('school',query.trim());
@@ -506,6 +507,7 @@
   }
   function updateRankingLinks() {
     const current = rankingLink(location.href);
+    if (state.journals === undefined) current.searchParams.delete('journals');
     history.replaceState(history.state, '', current.pathname + current.search + location.hash);
     const canonical = document.querySelector('link[rel="canonical"]')?.href || location.href;
     const shared = rankingLink(canonical);
@@ -927,12 +929,14 @@
   schoolSearch?.addEventListener('input', () => {
     query = schoolSearch.value;
     tablePage = 0;
-    if (state.universe && state.universe !== 'all') {
-      state.universe = 'all';
-      refresh();
-    } else if (result) renderTable();
+    if (!state.universe) return;
+    const regionChanged = state.universe !== 'all';
+    state.universe = 'all';
+    if (regionChanged) refresh();
+    else if (result) renderTable();
   });
   const cohortForm = $('#demo-placement-cohort');
+  const publicationJournals = $('#demo-publication-journals');
   let customEditor, renderCustomJournals;
   if (cohortForm && publicationData?.journals) {
     const make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;return node;};
@@ -958,9 +962,8 @@
     to.setCustomValidity('');
     schoolSearch.value = query || (state.universe === 'all' ? '' : optionLabel(options.universes,state.universe));
     markSchoolFilter?.();
-    $('#demo-publication-journals').value = state.journals;
+    publicationJournals.value = state.journals ?? publicationJournals.querySelector('option[selected]').value;
     if(customEditor){customEditor.hidden=state.journals!=='custom';if(!customEditor.hidden)renderCustomJournals();}
-    $('#demo-publication-window').value = state.window;
   }
   function applyGraduationRange(force = false) {
     const { from, to } = cohortForm.elements;
